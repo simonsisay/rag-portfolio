@@ -1,0 +1,4 @@
+interface:
+  display_name: "Portfolio RAG Agent"
+  short_description: "Add a RAG assistant to portfolio sites"
+  default_prompt: "Use $portfolio-rag-agent to add a knowledge-base-backed portfolio assistant to this website."

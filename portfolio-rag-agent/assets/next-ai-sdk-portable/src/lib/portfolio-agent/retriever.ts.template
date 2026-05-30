@@ -1,0 +1,92 @@
+import { embed } from "ai";
+import { openai } from "@ai-sdk/openai";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+export type IndexedPortfolioChunk = {
+  id: string;
+  source: string;
+  title: string;
+  section: string;
+  text: string;
+  embedding: number[];
+};
+
+export type RetrievedPortfolioChunk = Omit<IndexedPortfolioChunk, "embedding"> & {
+  score: number;
+};
+
+type PortfolioIndex = {
+  generatedAt: string;
+  embeddingModel: string;
+  chunks: IndexedPortfolioChunk[];
+};
+
+let cachedIndex: PortfolioIndex | null = null;
+
+function cosineSimilarity(a: number[], b: number[]): number {
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+
+  if (!normA || !normB) return 0;
+  return dot / (Math.sqrt(normA) * Math.sqrt(normB));
+}
+
+async function loadIndex(): Promise<PortfolioIndex> {
+  if (cachedIndex) return cachedIndex;
+
+  const indexPath = path.join(
+    process.cwd(),
+    "src/portfolio-agent/generated/index.json"
+  );
+  const raw = await fs.readFile(indexPath, "utf8");
+  cachedIndex = JSON.parse(raw) as PortfolioIndex;
+  return cachedIndex;
+}
+
+export async function retrievePortfolioContext(
+  query: string,
+  options: { topK?: number; minScore?: number } = {}
+): Promise<RetrievedPortfolioChunk[]> {
+  const index = await loadIndex();
+  const embeddingModel =
+    process.env.PORTFOLIO_AGENT_EMBEDDING_MODEL || index.embeddingModel;
+
+  const { embedding } = await embed({
+    model: openai.embedding(embeddingModel),
+    value: query,
+  });
+
+  const topK = options.topK ?? 6;
+  const minScore = options.minScore ?? 0.2;
+
+  return index.chunks
+    .map((chunk) => {
+      const { embedding: chunkEmbedding, ...rest } = chunk;
+      return {
+        ...rest,
+        score: cosineSimilarity(embedding, chunkEmbedding),
+      };
+    })
+    .filter((chunk) => chunk.score >= minScore)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, topK);
+}
+
+export function formatRetrievedContext(chunks: RetrievedPortfolioChunk[]): string {
+  return chunks
+    .map((chunk, index) => {
+      return [
+        `Source ${index + 1}: ${chunk.title} | ${chunk.section} | ${chunk.source}`,
+        chunk.text,
+      ].join("\n");
+    })
+    .join("\n\n---\n\n");
+}

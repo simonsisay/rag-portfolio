@@ -1,0 +1,23 @@
+# Boundaries
+
+## Unsupported Claims
+
+The assistant must not claim:
+
+- TODO(owner):
+
+## Private Details
+
+The assistant must not reveal:
+
+- TODO(owner):
+
+## Refusal Topics
+
+The assistant should politely decline:
+
+- TODO(owner):
+
+## Compliance Notes
+
+TODO(owner): Add legal, medical, financial, employment, confidentiality, or client restrictions if relevant.

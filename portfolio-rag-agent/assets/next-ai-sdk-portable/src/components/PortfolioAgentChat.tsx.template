@@ -1,0 +1,112 @@
+"use client";
+
+import { FormEvent, useMemo, useState } from "react";
+
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export function PortfolioAgentChat() {
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [input, setInput] = useState("");
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const canSubmit = useMemo(
+    () => input.trim().length > 0 && !isLoading,
+    [input, isLoading]
+  );
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const message = input.trim();
+    if (!message || isLoading) return;
+
+    const nextMessages: ChatMessage[] = [...messages, { role: "user", content: message }];
+    setMessages(nextMessages);
+    setInput("");
+    setIsLoading(true);
+    setError(null);
+
+    try {
+      const response = await fetch("/api/portfolio-agent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message,
+          history: messages.slice(-8),
+        }),
+      });
+
+      const data = (await response.json()) as { answer?: string; error?: string };
+      if (!response.ok || !data.answer) {
+        throw new Error(data.error || "The assistant could not answer.");
+      }
+
+      setMessages([...nextMessages, { role: "assistant", content: data.answer }]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The assistant failed.");
+    } finally {
+      setIsLoading(false);
+    }
+  }
+
+  return (
+    <section aria-label="Portfolio assistant" className="w-full">
+      <div className="rounded-lg border bg-background p-4 shadow-sm">
+        <div className="mb-4">
+          <h2 className="text-lg font-medium">Ask about my work</h2>
+          <p className="text-sm text-muted-foreground">
+            This assistant answers from my approved portfolio knowledge base.
+          </p>
+        </div>
+
+        <div className="mb-4 flex max-h-96 flex-col gap-3 overflow-y-auto">
+          {messages.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Try asking about services, projects, process, availability, or fit.
+            </p>
+          ) : (
+            messages.map((message, index) => (
+              <div
+                key={`${message.role}-${index}`}
+                className={
+                  message.role === "user"
+                    ? "ml-auto max-w-[85%] rounded-md bg-primary px-3 py-2 text-primary-foreground"
+                    : "mr-auto max-w-[85%] rounded-md bg-muted px-3 py-2"
+                }
+              >
+                <p className="whitespace-pre-wrap text-sm">{message.content}</p>
+              </div>
+            ))
+          )}
+          {isLoading && (
+            <div className="mr-auto max-w-[85%] rounded-md bg-muted px-3 py-2">
+              <p className="text-sm text-muted-foreground">Thinking...</p>
+            </div>
+          )}
+        </div>
+
+        {error && <p className="mb-3 text-sm text-destructive">{error}</p>}
+
+        <form onSubmit={handleSubmit} className="flex gap-2">
+          <input
+            className="min-w-0 flex-1 rounded-md border bg-background px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-ring"
+            value={input}
+            onChange={(event) => setInput(event.target.value.slice(0, 1200))}
+            placeholder="Ask a question..."
+            aria-label="Ask the portfolio assistant"
+          />
+          <button
+            className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            disabled={!canSubmit}
+            type="submit"
+          >
+            Send
+          </button>
+        </form>
+      </div>
+    </section>
+  );
+}

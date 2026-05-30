@@ -1,0 +1,93 @@
+import "dotenv/config";
+import { embedMany } from "ai";
+import { openai } from "@ai-sdk/openai";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { chunkPortfolioMarkdown } from "../src/lib/portfolio-agent/chunking";
+
+const KB_DIR = path.join(process.cwd(), "src/portfolio-agent/knowledge-base");
+const OUT_DIR = path.join(process.cwd(), "src/portfolio-agent/generated");
+const OUT_FILE = path.join(OUT_DIR, "index.json");
+const BATCH_SIZE = 50;
+
+async function listMarkdownFiles(dir: string): Promise<string[]> {
+  const entries = await fs.readdir(dir, { withFileTypes: true });
+  const files = await Promise.all(
+    entries.map(async (entry) => {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) return listMarkdownFiles(fullPath);
+      if (entry.isFile() && entry.name.endsWith(".md")) return [fullPath];
+      return [];
+    })
+  );
+
+  return files.flat().sort();
+}
+
+async function main() {
+  const dryRun = process.argv.includes("--dry-run");
+  const embeddingModel =
+    process.env.PORTFOLIO_AGENT_EMBEDDING_MODEL || "text-embedding-3-small";
+
+  const files = await listMarkdownFiles(KB_DIR);
+  const chunks = [];
+
+  for (const file of files) {
+    const markdown = await fs.readFile(file, "utf8");
+    const source = path.relative(KB_DIR, file);
+    chunks.push(...chunkPortfolioMarkdown({ markdown, source }));
+  }
+
+  if (chunks.length === 0) {
+    throw new Error(`No markdown chunks found in ${KB_DIR}`);
+  }
+
+  console.log(`[Portfolio Agent] ${files.length} files -> ${chunks.length} chunks`);
+
+  if (dryRun) {
+    for (const chunk of chunks.slice(0, 5)) {
+      console.log(`- ${chunk.id}: ${chunk.text.slice(0, 120).replace(/\s+/g, " ")}...`);
+    }
+    return;
+  }
+
+  const embeddings: number[][] = [];
+
+  for (let i = 0; i < chunks.length; i += BATCH_SIZE) {
+    const batch = chunks.slice(i, i + BATCH_SIZE);
+    const result = await embedMany({
+      model: openai.embedding(embeddingModel),
+      values: batch.map((chunk) => chunk.text),
+    });
+    embeddings.push(...result.embeddings);
+    console.log(
+      `[Portfolio Agent] Embedded batch ${Math.floor(i / BATCH_SIZE) + 1}/${Math.ceil(
+        chunks.length / BATCH_SIZE
+      )}`
+    );
+  }
+
+  await fs.mkdir(OUT_DIR, { recursive: true });
+  await fs.writeFile(
+    OUT_FILE,
+    JSON.stringify(
+      {
+        generatedAt: new Date().toISOString(),
+        embeddingModel,
+        chunks: chunks.map((chunk, index) => ({
+          ...chunk,
+          embedding: embeddings[index],
+        })),
+      },
+      null,
+      2
+    )
+  );
+
+  console.log(`[Portfolio Agent] Wrote ${OUT_FILE}`);
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

@@ -1,0 +1,73 @@
+import { generateText } from "ai";
+import { openai } from "@ai-sdk/openai";
+import {
+  formatRetrievedContext,
+  retrievePortfolioContext,
+} from "@/lib/portfolio-agent/retriever";
+import {
+  buildPortfolioAgentSystemPrompt,
+  formatConversationPrompt,
+} from "@/lib/portfolio-agent/prompt";
+
+export const runtime = "nodejs";
+export const maxDuration = 30;
+
+const OWNER_NAME = process.env.PORTFOLIO_AGENT_OWNER_NAME || "the site owner";
+const MAX_MESSAGE_LENGTH = 1200;
+
+type ChatMessage = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+export async function POST(request: Request) {
+  try {
+    const body = (await request.json()) as {
+      message?: unknown;
+      history?: ChatMessage[];
+    };
+
+    const message = typeof body.message === "string" ? body.message.trim() : "";
+    if (!message) {
+      return Response.json({ error: "Message is required" }, { status: 400 });
+    }
+
+    if (message.length > MAX_MESSAGE_LENGTH) {
+      return Response.json({ error: "Message is too long" }, { status: 413 });
+    }
+
+    const sources = await retrievePortfolioContext(message, {
+      topK: 6,
+      minScore: 0.2,
+    });
+    const context = formatRetrievedContext(sources);
+
+    const result = await generateText({
+      model: openai(process.env.PORTFOLIO_AGENT_MODEL || "gpt-4.1-mini"),
+      system: buildPortfolioAgentSystemPrompt({
+        ownerName: OWNER_NAME,
+        context,
+        sources,
+      }),
+      prompt: formatConversationPrompt({
+        message,
+        history: Array.isArray(body.history) ? body.history : [],
+      }),
+    });
+
+    return Response.json({
+      answer: result.text,
+      sources: sources.map((source) => ({
+        title: source.title,
+        section: source.section,
+        source: source.source,
+      })),
+    });
+  } catch (error) {
+    console.error("[Portfolio Agent]", error);
+    return Response.json(
+      { error: "The portfolio assistant is unavailable right now." },
+      { status: 500 }
+    );
+  }
+}
